@@ -8,6 +8,7 @@ from app.api.v1.customers import router as customers_router
 from app.api.v1.decisions import router as decisions_router
 from app.api.v1.disputes import router as disputes_router
 from app.api.v1.execution_intents import router as execution_intents_router
+from app.api.v1.executions import router as executions_router
 from app.api.v1.health import router as health_router
 from app.api.v1.intelligence import router as intelligence_router
 from app.api.v1.investigations import router as investigations_router
@@ -38,3 +39,4 @@ api_router.include_router(zia_router)
 api_router.include_router(zoho_router)
 api_router.include_router(zoho_books_router)
 api_router.include_router(execution_intents_router)
+api_router.include_router(executions_router)

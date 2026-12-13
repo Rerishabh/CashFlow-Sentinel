@@ -13,17 +13,26 @@ from app.models.execution import ExecutionAttempt
 logger = get_logger(__name__)
 
 _ORG_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
-_SENSITIVE_TERMS = ("secret", "token", "password", "authorization", "bearer")
+_SENSITIVE_TERMS = (
+    "secret",
+    "token",
+    "password",
+    "authorization",
+    "bearer",
+    "pwd=",
+    "api_key=",
+    "apikey=",
+)
 
 
 def _sanitize_error_text(raw: str) -> str:
-    cleaned = raw.strip()
+    cleaned = re.sub(r"://[^/\s:@]+:[^/\s@]+@", "://***:***@", raw.strip())
     if len(cleaned) > 300:
         cleaned = cleaned[:300] + "..."
     lowered = cleaned.lower()
     if any(term in lowered for term in _SENSITIVE_TERMS):
-        return "Sandbox execution rejected with a sanitized error (sensitive details redacted)."
-    return cleaned or "Sandbox execution failed."
+        return "Sanitized error (sensitive details redacted)."
+    return cleaned or "Execution error."
 
 
 @dataclass(frozen=True)

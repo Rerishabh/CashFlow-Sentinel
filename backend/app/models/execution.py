@@ -174,3 +174,58 @@ class ExecutionAttempt(Base):
 
     intent = relationship("ExecutionIntent")
     initiated_by = relationship("User")
+    recovery_records = relationship(
+        "ExecutionRecoveryRecord",
+        back_populates="attempt",
+        order_by="ExecutionRecoveryRecord.id.asc()",
+    )
+
+
+class ExecutionRecoveryRecord(Base):
+    """Durable recovery/reconciliation record for UNCERTAIN or split-brain execution attempts."""
+
+    __tablename__ = "execution_recovery_records"
+    __table_args__ = (
+        CheckConstraint(
+            "recovery_status IN ('PENDING_RECONCILIATION', 'RESOLVED_SUCCEEDED', 'RESOLVED_FAILED')",
+            name="ck_execution_recovery_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    recovery_id: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
+    attempt_pk: Mapped[int] = mapped_column(
+        ForeignKey("execution_attempts.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
+    attempt_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    intent_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    organization_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_reference_id: Mapped[str | None] = mapped_column(
+        String(128), index=True, nullable=True
+    )
+    adapter_outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    recovery_status: Mapped[str] = mapped_column(
+        String(32), index=True, nullable=False, default="PENDING_RECONCILIATION"
+    )
+    persistence_error: Mapped[str] = mapped_column(Text, nullable=False)
+    reconciliation_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    attempt = relationship("ExecutionAttempt", back_populates="recovery_records")
+    resolved_by = relationship("User")

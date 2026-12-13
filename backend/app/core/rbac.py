@@ -22,6 +22,8 @@ PERM_READ_ZOHO_BOOKS = "read:zoho_books"
 PERM_SYNC_ZOHO_BOOKS_READONLY = "sync:zoho_books_readonly"
 PERM_READ_EXECUTION_INTENTS = "read:execution_intents"
 PERM_PREPARE_EXECUTION_INTENTS = "prepare:execution_intents"
+PERM_EXECUTE_EXECUTION_INTENTS = "execute:execution_intents"
+PERM_RECONCILE_EXECUTION_INTENTS = "reconcile:execution_intents"
 PERM_APPROVE_DECISIONS = "approve:decisions"
 PERM_REJECT_DECISIONS = "reject:decisions"
 PERM_MANAGE_USERS = "manage:users"
@@ -58,6 +60,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             PERM_SYNC_ZOHO_BOOKS_READONLY,
             PERM_READ_EXECUTION_INTENTS,
             PERM_PREPARE_EXECUTION_INTENTS,
+            PERM_EXECUTE_EXECUTION_INTENTS,
+            PERM_RECONCILE_EXECUTION_INTENTS,
             PERM_APPROVE_DECISIONS,
             PERM_REJECT_DECISIONS,
         }

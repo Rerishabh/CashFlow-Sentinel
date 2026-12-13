@@ -1,7 +1,11 @@
 """SQLAlchemy ORM models."""
 
 from app.models.base import Base
-from app.models.execution import ExecutionAttempt, ExecutionIntent
+from app.models.execution import (
+    ExecutionAttempt,
+    ExecutionIntent,
+    ExecutionRecoveryRecord,
+)
 from app.models.financial import (
     CreditNote,
     Customer,
@@ -45,6 +49,7 @@ __all__ = [
     "CatalystValidationResult",
     "ExecutionIntent",
     "ExecutionAttempt",
+    "ExecutionRecoveryRecord",
     "ZiaInsight",
     "ZohoReconciliationSnapshot",
     "ZohoSyncCheckpoint",
