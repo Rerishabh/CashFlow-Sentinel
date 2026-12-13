@@ -36,6 +36,7 @@ class Settings(BaseSettings):
 
     # Stage 8A: Zoho OAuth & Regional Config (disabled by default)
     zoho_integration_enabled: bool = False
+    zoho_sandbox_enabled: bool = False
     zoho_region: str = ""
     zoho_accounts_url: str = ""
     zoho_books_api_base_url: str = ""
