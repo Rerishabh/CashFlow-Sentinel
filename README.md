@@ -7,8 +7,8 @@ AI-assisted financial operations intelligence platform for **Apex Logistics Pvt.
 
 ## Verified Milestone & Safety Status
 
-- **Verified Checkpoint:** `stage-8e6b-approved` (commit `77ae6d3`).
-- **Offline Automated Verification:** **302** passing backend Pytest tests and **17** passing frontend Vitest tests, with clean `tsc -b` typechecking and a clean Vite production build. Zoho sandbox HTTP integration tests use `httpx.MockTransport` to avoid live API calls.
+- **Verified Checkpoint:** `stage-8e6b-approved` (commit `77ae6d3`), with `main` updated through commit `88e00e4`.
+- **Offline Automated Verification:** **303** passing backend Pytest tests (including SQLite schema compatibility coverage) and **28** passing frontend Vitest tests, with clean `tsc -b` typechecking and a clean Vite production build. Zoho sandbox HTTP integration tests use `httpx.MockTransport` to avoid live API calls.
 - **Offline vs. Live Verification:** All Zoho Books HTTP/OAuth tests run strictly offline against `httpx.MockTransport`. Live sandbox verification has **not** yet been executed and remains gated behind [docs/zoho_sandbox_jan4_verification_runbook.md](docs/zoho_sandbox_jan4_verification_runbook.md).
 - **Fail-Closed Sandbox Posture:** `ZOHO_SANDBOX_ENABLED=false`, `ZOHO_SANDBOX_WRITE_ENABLED=false`, and `ZOHO_SANDBOX_ALLOWED_ACTIONS=""` by default. Live Zoho financial writes remain disabled by default.
 
@@ -21,6 +21,18 @@ AI-assisted financial operations intelligence platform for **Apex Logistics Pvt.
   - **Stage 8E.5B:** Governed draft credit-note execution (`POST /creditnotes`, draft-only) and read-only `UNCERTAIN` execution attempt reconciliation.
   - **Stage 8E.6A:** Read-only sandbox customer mapping sync (`GET /contacts`) with strict `page_context` pagination validation and non-fallthrough customer resolution.
   - **Stage 8E.6B:** Customer-aware, fail-closed India GST configuration readiness (`zoho_sandbox_gst_customer_code`, `zoho_sandbox_gst_treatment`, `zoho_sandbox_gst_no`, `zoho_sandbox_place_of_supply`, `zoho_sandbox_tax_id`, `zoho_sandbox_hsn_or_sac`).
+- **Database Initialization (`backend/app/database/init_db.py`):** `init_db()` runs an idempotent schema compatibility check on existing `detection_results` tables to ensure `is_active` (with index `ix_detection_results_is_active`) and `resolved_at` exist without altering existing records.
+
+### Category Findings Views (`frontend/src/pages/CategoryFindingsPage.tsx`)
+
+The four sidebar category views wire directly to live Intelligence Engine data without placeholder lock screens:
+
+- **Duplicate Payments:** Filtered to `RULE_1_DUPLICATE_PAYMENT`.
+- **Overpayments:** Filtered to `RULE_2_OVERPAYMENT`.
+- **Credit Notes:** Filtered to `RULE_6_CREDIT_NOTE_OPPORTUNITY`.
+- **Invoice Disputes:** Displays a truthful empty state explaining that no standalone detection rule is currently configured (dispute-backed credit-note opportunities are evaluated in **Intelligence Engine** and **Credit Notes**).
+
+For the three rule-backed categories, the view fetches active findings (`is_active=True` by default) from `GET /api/v1/intelligence/results`, paginates across all result pages, aggregates exact integer-paise INR exposure totals and severity breakdowns (`critical`, `high`, `medium`, `low`), and renders finding details and recommended actions.
 
 ## Project Structure
 
@@ -37,17 +49,17 @@ CashFlow-Sentinel/
 |   |   |-- schemas/         # Pydantic v2 request/response schemas
 |   |   |-- services/        # Intelligence, investigation, decision, approval, Catalyst, Zia, execution
 |   |   +-- main.py          # FastAPI entry point
-|   |-- tests/               # Pytest suite (302 offline tests)
+|   |-- tests/               # Pytest suite (303 offline tests)
 |   |-- pytest.ini
 |   +-- requirements.txt
 |-- frontend/
 |   |-- src/
 |   |   |-- components/      # Reusable UI components
 |   |   |-- layouts/         # Dashboard shell and sidebar layout
-|   |   |-- pages/           # Application pages (Intelligence, Approvals, Validations, Zia, Zoho, Executions)
+|   |   |-- pages/           # Application pages (Intelligence, Category Findings, Approvals, Validations, Zia, Zoho, Executions)
 |   |   |-- services/        # Typed API client
 |   |   +-- types/           # TypeScript interfaces
-|   |-- tests/               # Vitest suite (17 tests)
+|   |-- tests/               # Vitest suite (28 tests)
 |   +-- package.json
 |-- docs/
 |   |-- architecture.md
