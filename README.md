@@ -2,50 +2,62 @@
 
 AI-assisted financial operations intelligence platform for **Apex Logistics Pvt. Ltd.**
 
-> **Core Architectural Principle:**  
+> **Core Architectural Principle:**
 > *"Zia recommends. Catalyst validates. Finance authorizes. Zoho executes."*
 
-## Stage 1: Project Foundation
+## Verified Milestone & Safety Status
 
-This repository currently contains the Stage 1 foundation:
-- **Backend**: Python, FastAPI, Pydantic, SQLAlchemy, SQLite, Pytest
-- **Frontend**: React, TypeScript, Vite, Tailwind CSS, Vitest
+- **Verified Checkpoint:** `stage-8e6b-approved` (commit `77ae6d3`).
+- **Offline Automated Verification:** **302** passing backend Pytest tests and **17** passing frontend Vitest tests, with clean `tsc -b` typechecking and a clean Vite production build. Zoho sandbox HTTP integration tests use `httpx.MockTransport` to avoid live API calls.
+- **Offline vs. Live Verification:** All Zoho Books HTTP/OAuth tests run strictly offline against `httpx.MockTransport`. Live sandbox verification has **not** yet been executed and remains gated behind [docs/zoho_sandbox_jan4_verification_runbook.md](docs/zoho_sandbox_jan4_verification_runbook.md).
+- **Fail-Closed Sandbox Posture:** `ZOHO_SANDBOX_ENABLED=false`, `ZOHO_SANDBOX_WRITE_ENABLED=false`, and `ZOHO_SANDBOX_ALLOWED_ACTIONS=""` by default. Live Zoho financial writes remain disabled by default.
 
-> **Safety Notice**: Stage 1 does **not** connect to live Zoho services, execute financial write operations, or run AI/ML inference. All dashboard metrics and activity items are clearly labeled **Demo Data**.
+## Architecture & Implemented Capabilities
+
+- **Backend (`backend/`):** Python, FastAPI, Pydantic v2 (`ConfigDict(extra="forbid")`), SQLAlchemy, SQLite/PostgreSQL advisory locking, Pytest.
+- **Frontend (`frontend/`):** React, TypeScript, Vite, Tailwind CSS, Vitest.
+- **Zoho Books Sandbox Governance (`backend/app/integrations/zoho/`):**
+  - **Stage 8E.5A:** Isolated sandbox OAuth token refresh, host-validated sandbox HTTP transport, action allowlist, and write kill-switch enforcement.
+  - **Stage 8E.5B:** Governed draft credit-note execution (`POST /creditnotes`, draft-only) and read-only `UNCERTAIN` execution attempt reconciliation.
+  - **Stage 8E.6A:** Read-only sandbox customer mapping sync (`GET /contacts`) with strict `page_context` pagination validation and non-fallthrough customer resolution.
+  - **Stage 8E.6B:** Customer-aware, fail-closed India GST configuration readiness (`zoho_sandbox_gst_customer_code`, `zoho_sandbox_gst_treatment`, `zoho_sandbox_gst_no`, `zoho_sandbox_place_of_supply`, `zoho_sandbox_tax_id`, `zoho_sandbox_hsn_or_sac`).
 
 ## Project Structure
 
 ```text
 CashFlow-Sentinel/
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/          # Versioned API endpoints (health check)
-│   │   ├── core/            # Config, logging, structured error handling
-│   │   ├── database/        # SQLAlchemy engine, session, DB initialization
-│   │   ├── integrations/    # Placeholder for future Zoho/Catalyst adapters
-│   │   ├── models/          # SQLAlchemy ORM base and models
-│   │   ├── schemas/         # Pydantic response & error schemas
-│   │   ├── services/        # Business logic layer (Stage 2+)
-│   │   └── main.py          # FastAPI entry point
-│   ├── tests/               # Pytest suite
-│   ├── pytest.ini
-│   └── requirements.txt
-├── frontend/
-│   ├── src/
-│   │   ├── components/      # Reusable UI components
-│   │   ├── layouts/         # Dashboard shell and sidebar layout
-│   │   ├── pages/           # Dashboard overview page
-│   │   ├── services/        # Typed API client (health check)
-│   │   └── types/           # TypeScript interfaces
-│   ├── tests/               # Vitest suite
-│   └── package.json
-├── docs/
-│   └── architecture.md      # Foundation architecture notes
-├── .env.example
-└── .gitignore
+|-- backend/
+|   |-- app/
+|   |   |-- api/v1/          # Versioned API endpoints (auth, financials, governance, executions, zoho)
+|   |   |-- core/            # Config, RBAC, security, structured error handling
+|   |   |-- database/        # SQLAlchemy engine, session, DB initialization
+|   |   |-- integrations/
+|   |   |   +-- zoho/        # Read-only sync, sandbox OAuth/HTTP/governance, credit note & customer sync
+|   |   |-- models/          # SQLAlchemy ORM models (financial, investigation, governance, execution, zoho)
+|   |   |-- schemas/         # Pydantic v2 request/response schemas
+|   |   |-- services/        # Intelligence, investigation, decision, approval, Catalyst, Zia, execution
+|   |   +-- main.py          # FastAPI entry point
+|   |-- tests/               # Pytest suite (302 offline tests)
+|   |-- pytest.ini
+|   +-- requirements.txt
+|-- frontend/
+|   |-- src/
+|   |   |-- components/      # Reusable UI components
+|   |   |-- layouts/         # Dashboard shell and sidebar layout
+|   |   |-- pages/           # Application pages (Intelligence, Approvals, Validations, Zia, Zoho, Executions)
+|   |   |-- services/        # Typed API client
+|   |   +-- types/           # TypeScript interfaces
+|   |-- tests/               # Vitest suite (17 tests)
+|   +-- package.json
+|-- docs/
+|   |-- architecture.md
+|   +-- zoho_sandbox_jan4_verification_runbook.md
+|-- .env.example
+|-- .gitignore
++-- README.md
 ```
 
-## Quick Start
+## Quick Start & Offline Verification (Windows PowerShell)
 
 ### 1. Backend
 
@@ -69,17 +81,28 @@ npm run dev
 
 Open `http://localhost:5173` in your browser.
 
-### 3. Running Tests
+### 3. Running Offline Tests & Builds
 
 Backend:
 ```powershell
 cd backend
-pytest
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
 Frontend:
 ```powershell
 cd frontend
-npm test
+npm test -- --run
+npx tsc -b
 npm run build
 ```
+
+## Gated Sandbox Verification Runbook & Checkpoint History
+
+[docs/zoho_sandbox_jan4_verification_runbook.md](docs/zoho_sandbox_jan4_verification_runbook.md) is a **gated sandbox verification runbook** scheduled for the January 4, 2027 Zoho One test window (not a completed live integration test). It separates read-only customer sync and five-part India GST evidence gathering from a single controlled draft credit-note execution and `UNCERTAIN` attempt reconciliation.
+
+| Checkpoint Tag | Commit | Summary |
+|---|---|---|
+| `stage-8e5b-approved` | `5f361ed` | Sandbox draft credit-note execution & read-only reconciliation |
+| `stage-8e6a-approved` | `32adeac` | Read-only sandbox customer mapping sync |
+| `stage-8e6b-approved` | `77ae6d3` | Customer-aware India GST readiness & Jan 4 verification runbook |
