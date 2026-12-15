@@ -39,10 +39,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: "execution-readiness", label: "Execution Readiness" },
   { id: "audit-trail", label: "Audit Trail" },
   { id: "users", label: "User Management" },
-  { id: "duplicate-payments", label: "Duplicate Payments", stageLabel: "Stage 6+" },
-  { id: "overpayments", label: "Overpayments", stageLabel: "Stage 6+" },
-  { id: "invoice-disputes", label: "Invoice Disputes", stageLabel: "Stage 6+" },
-  { id: "credit-notes", label: "Credit Notes", stageLabel: "Stage 6+" },
+  { id: "duplicate-payments", label: "Duplicate Payments" },
+  { id: "overpayments", label: "Overpayments" },
+  { id: "invoice-disputes", label: "Invoice Disputes" },
+  { id: "credit-notes", label: "Credit Notes" },
 ];
 
 const NAV_ICONS: Record<NavigationSectionId, typeof LayoutDashboard> = {

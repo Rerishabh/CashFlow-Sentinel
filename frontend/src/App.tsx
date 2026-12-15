@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DashboardLayout } from "./layouts/DashboardLayout";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { AuditTrailPage } from "./pages/AuditTrailPage";
+import { CategoryFindingsPage } from "./pages/CategoryFindingsPage";
 import { DashboardOverviewPage } from "./pages/DashboardOverviewPage";
 import { DecisionsPage } from "./pages/DecisionsPage";
 import { ExecutionReadinessPage } from "./pages/ExecutionReadinessPage";
@@ -103,6 +104,14 @@ function AppContent() {
         <AuditTrailPage />
       ) : activeSection === "users" ? (
         <UsersPage />
+      ) : activeSection === "duplicate-payments" ||
+        activeSection === "overpayments" ||
+        activeSection === "invoice-disputes" ||
+        activeSection === "credit-notes" ? (
+        <CategoryFindingsPage
+          categoryId={activeSection}
+          onOpenIntelligence={() => setActiveSection("intelligence")}
+        />
       ) : (
         <DashboardOverviewPage
           activeSection={activeSection}
