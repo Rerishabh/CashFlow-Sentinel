@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     zoho_sandbox_client_secret: str = ""
     zoho_sandbox_refresh_token: str = ""
     zoho_sandbox_organization_id: str = ""
+    zoho_sandbox_gst_customer_code: str = ""
+    zoho_sandbox_gst_treatment: str = ""
+    zoho_sandbox_gst_no: str = ""
+    zoho_sandbox_place_of_supply: str = ""
+    zoho_sandbox_tax_id: str = ""
+    zoho_sandbox_hsn_or_sac: str = ""
     zoho_sandbox_connect_timeout_seconds: float = 5.0
     zoho_sandbox_read_timeout_seconds: float = 15.0
     execution_recovery_fallback_path: str = "execution_recovery_fallback.jsonl"

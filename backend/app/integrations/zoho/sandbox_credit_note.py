@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
+import re
 from typing import Any, Literal
 
 from fastapi import status
@@ -17,6 +18,12 @@ from app.models.investigation import DecisionRecommendation, Investigation
 from app.models.zoho import ZohoExternalMapping
 
 
+_VALID_GST_TREATMENTS = frozenset({"business_gst", "business_none", "consumer", "overseas"})
+_INDIAN_GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+_PLACE_OF_SUPPLY_RE = re.compile(r"^[A-Z]{2}$")
+_HSN_SAC_RE = re.compile(r"^[0-9]{4,8}$")
+
+
 class DraftCreditNoteLineItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -24,6 +31,12 @@ class DraftCreditNoteLineItem(BaseModel):
     description: str = Field(min_length=1, max_length=500)
     rate: Decimal = Field(gt=Decimal("0"))
     quantity: int = Field(gt=0)
+    tax_id: str | None = None
+    hsn_or_sac: str | None = None
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("exclude_none", True)
+        return super().model_dump(*args, **kwargs)
 
 
 class DraftCreditNoteRequest(BaseModel):
@@ -37,6 +50,13 @@ class DraftCreditNoteRequest(BaseModel):
     is_draft: Literal[True] = True
     notes: str = Field(min_length=1, max_length=1000)
     line_items: list[DraftCreditNoteLineItem] = Field(min_length=1, max_length=1)
+    gst_treatment: str | None = None
+    gst_no: str | None = None
+    place_of_supply: str | None = None
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("exclude_none", True)
+        return super().model_dump(*args, **kwargs)
 
 
 def paise_to_inr_decimal(amount_paise: int | None) -> Decimal:
@@ -105,6 +125,108 @@ class DraftCreditNotePayloadBuilder:
     def __init__(self, db: Session, settings: Settings) -> None:
         self.db = db
         self.settings = settings
+
+    def _resolve_customer_gst_fields(
+        self, customer: Customer
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Validate optional customer-scoped India GST config fail-closed."""
+        gst_customer = self.settings.zoho_sandbox_gst_customer_code.strip()
+        gst_treatment = self.settings.zoho_sandbox_gst_treatment.strip().lower()
+        gst_no = self.settings.zoho_sandbox_gst_no.strip()
+        place_of_supply = self.settings.zoho_sandbox_place_of_supply.strip()
+        tax_id = self.settings.zoho_sandbox_tax_id.strip()
+        hsn_or_sac = self.settings.zoho_sandbox_hsn_or_sac.strip()
+
+        any_gst_field = any(
+            (gst_treatment, gst_no, place_of_supply, tax_id, hsn_or_sac)
+        )
+        if not gst_customer:
+            if any_gst_field:
+                raise AppError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="invalid_sandbox_gst_config",
+                    message=(
+                        "Sandbox GST fields require ZOHO_SANDBOX_GST_CUSTOMER_CODE "
+                        "so GST settings are never applied globally."
+                    ),
+                )
+            return {}, {}
+
+        if not gst_treatment:
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message=(
+                    "ZOHO_SANDBOX_GST_CUSTOMER_CODE requires ZOHO_SANDBOX_GST_TREATMENT."
+                ),
+            )
+
+        if gst_customer != customer.customer_code.strip():
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message=(
+                    f"Configured ZOHO_SANDBOX_GST_CUSTOMER_CODE '{gst_customer}' does not "
+                    f"match target customer '{customer.customer_code}'."
+                ),
+            )
+
+        if gst_treatment not in _VALID_GST_TREATMENTS:
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message=(
+                    f"Unsupported ZOHO_SANDBOX_GST_TREATMENT '{gst_treatment}'. "
+                    "Allowed: business_gst, business_none, consumer, overseas."
+                ),
+            )
+
+        if gst_treatment == "business_gst":
+            if not gst_no or not _INDIAN_GSTIN_RE.fullmatch(gst_no):
+                raise AppError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="invalid_sandbox_gst_config",
+                    message=(
+                        "ZOHO_SANDBOX_GST_TREATMENT='business_gst' requires a valid "
+                        "15-character Indian GSTIN in ZOHO_SANDBOX_GST_NO."
+                    ),
+                )
+        elif gst_no:
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message=(
+                    f"ZOHO_SANDBOX_GST_NO must be empty when gst_treatment='{gst_treatment}'."
+                ),
+            )
+
+        if place_of_supply and not _PLACE_OF_SUPPLY_RE.fullmatch(place_of_supply):
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message="ZOHO_SANDBOX_PLACE_OF_SUPPLY must be a 2-letter uppercase state code.",
+            )
+
+        if hsn_or_sac and not _HSN_SAC_RE.fullmatch(hsn_or_sac):
+            raise AppError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="invalid_sandbox_gst_config",
+                message="ZOHO_SANDBOX_HSN_OR_SAC must be a 4 to 8 digit numeric code.",
+            )
+
+        req_gst: dict[str, str] = {"gst_treatment": gst_treatment}
+        if gst_no:
+            req_gst["gst_no"] = gst_no
+        if place_of_supply:
+            req_gst["place_of_supply"] = place_of_supply
+
+        line_gst: dict[str, str] = {}
+        if tax_id:
+            line_gst["tax_id"] = tax_id
+        if hsn_or_sac:
+            line_gst["hsn_or_sac"] = hsn_or_sac
+
+        return req_gst, line_gst
 
     def build(
         self,
@@ -191,6 +313,18 @@ class DraftCreditNotePayloadBuilder:
             customer_code=customer.customer_code,
         )
 
+        req_gst, line_gst = self._resolve_customer_gst_fields(customer)
+
+        line_item_data: dict[str, Any] = {
+            "name": "Credit Note Adjustment",
+            "description": (
+                f"Invoice {invoice.invoice_number} / {investigation.investigation_id}"
+            ),
+            "rate": rate,
+            "quantity": 1,
+            **line_gst,
+        }
+
         raw_data: dict[str, Any] = {
             "customer_id": zoho_customer_id,
             "date": utc_now().strftime("%Y-%m-%d"),
@@ -200,16 +334,8 @@ class DraftCreditNotePayloadBuilder:
                 f"CashFlow Sentinel sandbox draft ({intent.decision_id} "
                 f"v{intent.recommendation_version})"
             ),
-            "line_items": [
-                {
-                    "name": "Credit Note Adjustment",
-                    "description": (
-                        f"Invoice {invoice.invoice_number} / {investigation.investigation_id}"
-                    ),
-                    "rate": rate,
-                    "quantity": 1,
-                }
-            ],
+            "line_items": [line_item_data],
+            **req_gst,
         }
         if extra_overrides:
             raw_data.update(extra_overrides)
