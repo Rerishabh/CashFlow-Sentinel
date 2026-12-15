@@ -12,6 +12,36 @@ from app.services.governance.snapshot import compute_snapshot_digest
 logger = get_logger(__name__)
 
 
+def _ensure_detection_result_lifecycle_columns(db_engine: Engine) -> None:
+    """Ensure existing detection_results tables have is_active, its index, and resolved_at."""
+    inspector = inspect(db_engine)
+    if not inspector.has_table("detection_results"):
+        return
+
+    existing_cols = {col["name"] for col in inspector.get_columns("detection_results")}
+    with db_engine.begin() as connection:
+        if "is_active" not in existing_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE detection_results "
+                    "ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"
+                )
+            )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_detection_results_is_active "
+                "ON detection_results (is_active)"
+            )
+        )
+        if "resolved_at" not in existing_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE detection_results "
+                    "ADD COLUMN resolved_at DATETIME"
+                )
+            )
+
+
 def _ensure_decision_versioning_and_backfill(db_engine: Engine) -> None:
     """Ensure existing databases have recommendation_version, snapshot_digest, and backfilled digests."""
     inspector = inspect(db_engine)
@@ -71,6 +101,7 @@ def init_db(target_engine: Engine | None = None) -> None:
     """Initialize database schema, compatibility columns, triggers, and verify connectivity."""
     db_engine = target_engine or default_engine
     Base.metadata.create_all(bind=db_engine)
+    _ensure_detection_result_lifecycle_columns(db_engine)
     _ensure_decision_versioning_and_backfill(db_engine)
 
     with db_engine.begin() as connection:
