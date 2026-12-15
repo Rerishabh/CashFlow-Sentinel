@@ -81,6 +81,26 @@ npm run dev
 
 Open `http://localhost:5173` in your browser.
 
+### Access Control & User Provisioning (RBAC)
+
+Public self-registration is intentionally disabled. User accounts and role assignments are controlled by authorized administrators to preserve separation of duties.
+
+- **`OPS_ADMIN`:** Manages user accounts and roles (`POST /api/v1/users`, `GET /api/v1/users`, status/role updates with last-admin lockout protection), runs intelligence/investigations/validations, prepares execution intents, views audit events, and triggers read-only Zoho sync; cannot approve/reject decisions or dispatch/reconcile executions.
+- **`SUPPORT_AGENT`:** Read-only access across financials, intelligence, investigations, decisions, approvals, validations, Zia insights, Zoho Books previews, and execution intents.
+- **`FINANCE_APPROVER`:** Approves or rejects decision recommendations, views audit events, runs validations and read-only Zoho sync, prepares execution intents, and dispatches/reconciles sandbox executions; cannot manage user accounts.
+
+For local development, seed the fictional demo financial dataset and development user accounts from `backend/`:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.database.seed_demo
+.\.venv\Scripts\python.exe -m app.database.seed_users
+```
+
+- `seed_users` refuses to run when `ENVIRONMENT=production`. It reads `DEV_OPS_ADMIN_PASSWORD`, `DEV_SUPPORT_PASSWORD`, and `DEV_APPROVER_PASSWORD` if set, or generates one-time random passwords via `secrets.token_urlsafe(12)` and prints `[CREATED] email=... role=... password=...` to `stdout`. Existing accounts are skipped (`[SKIP]`) without overwriting passwords.
+- `seed_demo` is idempotent (existing demo records are preserved and skipped), and does not include an `ENVIRONMENT=production` guard, so run it only against local/development databases.
+- Additional users are provisioned by an authenticated `OPS_ADMIN` via `POST /api/v1/users`.
+
 ### 3. Running Offline Tests & Builds
 
 Backend:
