@@ -20,7 +20,7 @@ from app.integrations.zoho.sandbox_adapter import (
     _sanitize_error_text,
 )
 from app.models.base import utc_now
-from app.models.execution import ExecutionAttempt, ExecutionRecoveryRecord
+from app.models.execution import ExecutionAttempt, ExecutionIntent, ExecutionRecoveryRecord
 from app.models.governance import AuditEvent
 from app.models.user import User
 from app.services.execution.authorization_service import PreExecutionAuthorizationService
@@ -121,6 +121,46 @@ class SandboxDispatchService:
         actor: User | None,
     ) -> ExecutionAttempt:
         """Authorize (PENDING), validate sandbox config, transition to IN_PROGRESS, and dispatch."""
+        if self.adapter.write_guard is None:
+            raise AppError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="sandbox_governance_missing",
+                message="SandboxWriteGovernanceGuard is required; governance validation cannot be skipped.",
+            )
+
+        intent_row = self.db.scalar(
+            select(ExecutionIntent).where(ExecutionIntent.intent_id == intent_id)
+        )
+        if intent_row is not None:
+            try:
+                self.adapter.validate_write_gate(
+                    action_type=intent_row.action_type,
+                    attempt_sandbox_mode=True,
+                )
+            except AppError as gate_err:
+                self.db.add(
+                    AuditEvent(
+                        event_id=f"AUD-{uuid4().hex[:10].upper()}",
+                        actor_user_id=actor.id if actor else None,
+                        actor_role=actor.role if actor else "SYSTEM",
+                        actor_email=actor.email if actor else None,
+                        event_type="execution_dispatch.blocked_write_gate",
+                        entity_type="execution_intent",
+                        entity_id=intent_row.intent_id,
+                        outcome="denied",
+                        details_json={
+                            "action_type": intent_row.action_type,
+                            "error_code": gate_err.code,
+                        },
+                        summary=(
+                            f"Blocked sandbox dispatch for {intent_row.intent_id}: "
+                            f"{gate_err.code}."
+                        ),
+                    )
+                )
+                self.db.commit()
+                raise
+
         org_id = self.adapter.validate_sandbox_config(attempt_sandbox_mode=True)
 
         auth_svc = PreExecutionAuthorizationService(self.db)

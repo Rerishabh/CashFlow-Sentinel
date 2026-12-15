@@ -8,6 +8,7 @@ import httpx
 
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.models.execution import ExecutionAttempt
 
 logger = get_logger(__name__)
@@ -56,10 +57,24 @@ class ZohoSandboxExecutionAdapter:
         sandbox_enabled: bool,
         organization_id: str,
         transport: SandboxTransport | None,
+        write_guard: SandboxWriteGovernanceGuard | None = None,
     ) -> None:
         self.sandbox_enabled = sandbox_enabled
         self.organization_id = organization_id
         self.transport = transport
+        self.write_guard = write_guard
+
+    def validate_write_gate(self, *, action_type: str, attempt_sandbox_mode: bool) -> str:
+        if self.write_guard is None:
+            raise AppError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="sandbox_governance_missing",
+                message="SandboxWriteGovernanceGuard is required; governance validation cannot be skipped.",
+            )
+        return self.write_guard.check(
+            action_type=action_type,
+            attempt_sandbox_mode=attempt_sandbox_mode,
+        )
 
     def validate_sandbox_config(self, *, attempt_sandbox_mode: bool) -> str:
         """Verify explicit sandbox gating and organization_id before any dispatch."""
@@ -74,8 +89,8 @@ class ZohoSandboxExecutionAdapter:
         if not org_id or not _ORG_ID_PATTERN.match(org_id):
             raise AppError(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                code="invalid_zoho_organization_id",
-                message="Zoho organization_id is missing or invalid for sandbox execution.",
+                code="invalid_zoho_sandbox_organization_id",
+                message="Zoho sandbox organization_id is missing or invalid for sandbox execution.",
             )
 
         if self.transport is None:
@@ -88,6 +103,10 @@ class ZohoSandboxExecutionAdapter:
 
     def execute(self, attempt: ExecutionAttempt) -> SandboxAdapterResult:
         """Invoke the injected sandbox transport and normalize SUCCEEDED / FAILED / UNCERTAIN."""
+        self.validate_write_gate(
+            action_type=attempt.action_type,
+            attempt_sandbox_mode=attempt.sandbox_mode,
+        )
         org_id = self.validate_sandbox_config(attempt_sandbox_mode=attempt.sandbox_mode)
 
         if attempt.currency != "INR":

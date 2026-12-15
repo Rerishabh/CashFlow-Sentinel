@@ -10,6 +10,10 @@ from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.integrations.zoho.sandbox_adapter import _sanitize_error_text
+from app.integrations.zoho.sandbox_governance import (
+    enforce_sandbox_action_binding,
+    enforce_sandbox_write_gate,
+)
 from app.integrations.zoho.sandbox_oauth import (
     SandboxOAuthTokenManager,
     validate_sandbox_url,
@@ -19,20 +23,25 @@ logger = get_logger(__name__)
 
 ALLOWED_SANDBOX_HTTP_METHODS: frozenset[str] = frozenset({"GET", "POST"})
 _ORG_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
-_SENSITIVE_PAYLOAD_KEYS: frozenset[str] = frozenset(
+_NORMALIZED_SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
         "authorization",
-        "access_token",
-        "refresh_token",
-        "client_secret",
-        "api_key",
+        "authorizationheader",
+        "accesstoken",
+        "refreshtoken",
+        "clientsecret",
         "apikey",
         "password",
         "pwd",
         "secret",
         "token",
+        "xauthtoken",
     }
 )
+
+
+def _normalize_payload_key(key: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", key.lower())
 
 
 def validate_sandbox_relative_path(raw_path: str) -> str:
@@ -159,7 +168,7 @@ class SandboxBooksHttpTransport:
             sanitized: dict[str, Any] = {}
             for key, value in obj.items():
                 key_str = str(key)
-                if key_str.strip().lower() in _SENSITIVE_PAYLOAD_KEYS:
+                if _normalize_payload_key(key_str) in _NORMALIZED_SENSITIVE_KEYS:
                     sanitized[key_str] = "[REDACTED]"
                 else:
                     sanitized[key_str] = self._sanitize_payload(
@@ -177,11 +186,25 @@ class SandboxBooksHttpTransport:
         *,
         method: str,
         path: str,
+        action_type: str,
         params: dict[str, Any] | None = None,
         json_body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> SandboxTransportResponse:
         """Execute a validated sandbox HTTP request and classify OK / REJECTED / UNCERTAIN."""
+        if not isinstance(action_type, str) or not action_type.strip():
+            raise AppError(
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="sandbox_action_not_allowed",
+                message="A non-empty string action_type is required for every sandbox HTTP request.",
+            )
+
+        enforce_sandbox_write_gate(
+            settings=self._settings,
+            action_type=action_type,
+            attempt_sandbox_mode=True,
+        )
+
         normalized_method = method.strip().upper()
         if normalized_method not in ALLOWED_SANDBOX_HTTP_METHODS:
             raise AppError(
@@ -190,12 +213,18 @@ class SandboxBooksHttpTransport:
                 message=f"HTTP method '{normalized_method}' is not permitted on sandbox Books transport.",
             )
 
+        rel_path = validate_sandbox_relative_path(path)
+        enforce_sandbox_action_binding(
+            action_type=action_type,
+            method=normalized_method,
+            path=rel_path,
+        )
+
         base_url = validate_sandbox_url(
             self._settings.zoho_sandbox_books_api_base_url,
             allowed_hosts=self._settings.zoho_sandbox_allowed_hosts,
             label="ZOHO_SANDBOX_BOOKS_API_BASE_URL",
         )
-        rel_path = validate_sandbox_relative_path(path)
 
         org_id = self._settings.zoho_sandbox_organization_id.strip()
         if not org_id or not _ORG_ID_PATTERN.match(org_id):

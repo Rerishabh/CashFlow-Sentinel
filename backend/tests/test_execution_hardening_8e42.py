@@ -10,7 +10,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.v1.executions import get_sandbox_execution_adapter
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.core.security import hash_password
 from app.database.init_db import init_db
@@ -19,6 +19,7 @@ from app.integrations.zoho.sandbox_adapter import (
     ZohoSandboxExecutionAdapter,
     _sanitize_error_text,
 )
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.main import create_app
 from app.models.execution import ExecutionAttempt, ExecutionRecoveryRecord
 from app.models.financial import Customer, Invoice, Payment
@@ -38,6 +39,17 @@ from app.services.governance.validation_service import CatalystValidationService
 from app.services.intelligence.engine import FinancialIntelligenceEngine
 from app.services.investigation.decision_engine import DecisionEngine
 from app.services.investigation.investigation_engine import InvestigationEngine
+
+
+def _guard() -> SandboxWriteGovernanceGuard:
+    return SandboxWriteGovernanceGuard(
+        Settings(
+            zoho_sandbox_enabled=True,
+            zoho_sandbox_write_enabled=True,
+            zoho_sandbox_allowed_actions="refund_review",
+            zoho_sandbox_organization_id="60000000123",
+        )
+    )
 
 
 def _setup_env_8e42(tmp_path: Path, name: str):
@@ -153,6 +165,7 @@ def test_ops_admin_and_support_agent_execution_rbac_least_privilege(
                 sandbox_enabled=True,
                 organization_id="60000000123",
                 transport=lambda _p: {"http_status": 503, "status": "uncertain"},
+                write_guard=_guard(),
             )
         )
 
@@ -350,7 +363,10 @@ def test_dual_persistence_failure_restart_simulation(tmp_path: Path) -> None:
         return {"status": "succeeded", "external_reference_id": "ZOHO-DUAL-RESTART-1"}
 
     adapter = ZohoSandboxExecutionAdapter(
-        sandbox_enabled=True, organization_id="60000000123", transport=_transport
+        sandbox_enabled=True,
+        organization_id="60000000123",
+        transport=_transport,
+        write_guard=_guard(),
     )
 
     def _fail_both(_mapper, _conn, target):
@@ -436,6 +452,7 @@ def test_error_sanitization_across_all_surfaces(tmp_path: Path, raw_secret: str)
             "status": "succeeded",
             "external_reference_id": "ZOHO-SAN-1",
         },
+        write_guard=_guard(),
     )
 
     def _fail_succ(_mapper, _conn, target):

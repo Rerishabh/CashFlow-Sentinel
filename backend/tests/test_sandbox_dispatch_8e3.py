@@ -6,11 +6,13 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import hash_password
 from app.database.init_db import init_db
 from app.database.session import create_db_engine
 from app.integrations.zoho.sandbox_adapter import ZohoSandboxExecutionAdapter
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.models.execution import ExecutionAttempt
 from app.models.financial import Customer, Invoice, Payment
 from app.models.governance import AuditEvent
@@ -26,6 +28,17 @@ from app.services.governance.validation_service import CatalystValidationService
 from app.services.intelligence.engine import FinancialIntelligenceEngine
 from app.services.investigation.decision_engine import DecisionEngine
 from app.services.investigation.investigation_engine import InvestigationEngine
+
+
+def _guard(enabled: bool = True, org_id: str = "60000000123") -> SandboxWriteGovernanceGuard:
+    return SandboxWriteGovernanceGuard(
+        Settings(
+            zoho_sandbox_enabled=enabled,
+            zoho_sandbox_write_enabled=True,
+            zoho_sandbox_allowed_actions="refund_review",
+            zoho_sandbox_organization_id=org_id,
+        )
+    )
 
 
 def _setup_ready_intent_8e3(tmp_path: Path, name: str):
@@ -121,6 +134,7 @@ def test_sandbox_dispatch_pending_to_in_progress_to_succeeded(tmp_path: Path) ->
             sandbox_enabled=True,
             organization_id="60000000123",
             transport=_ok_transport,
+            write_guard=_guard(),
         )
         with factory() as db:
             actor = db.scalar(select(User).where(User.email == "app.8e3@apex.example.in"))
@@ -177,6 +191,7 @@ def test_sandbox_dispatch_timeout_and_ambiguous_responses_mark_uncertain_and_blo
             sandbox_enabled=True,
             organization_id="60000000123",
             transport=_transport,
+            write_guard=_guard(),
         )
         with factory() as db:
             actor = db.scalar(select(User).where(User.email == "app.8e3@apex.example.in"))
@@ -221,6 +236,7 @@ def test_sandbox_dispatch_deterministic_failure_sanitizes_secrets(tmp_path: Path
             sandbox_enabled=True,
             organization_id="60000000123",
             transport=_fail_transport,
+            write_guard=_guard(),
         )
         with factory() as db:
             actor = db.scalar(select(User).where(User.email == "app.8e3@apex.example.in"))
@@ -256,6 +272,7 @@ def test_post_success_persistence_failure_split_brain_protection(tmp_path: Path)
             sandbox_enabled=True,
             organization_id="60000000123",
             transport=_ok_transport,
+            write_guard=_guard(),
         )
         recovery_store: dict[str, SplitBrainRecoveryRecord] = {}
 
@@ -329,6 +346,7 @@ def test_sandbox_guard_blocks_disabled_or_invalid_org_and_rollback(tmp_path: Pat
                 sandbox_enabled=False,
                 organization_id="60000000123",
                 transport=_transport,
+                write_guard=_guard(enabled=False),
             )
             with pytest.raises(AppError) as exc_dis:
                 SandboxDispatchService(db, disabled_adapter).dispatch(
@@ -344,6 +362,7 @@ def test_sandbox_guard_blocks_disabled_or_invalid_org_and_rollback(tmp_path: Pat
                 sandbox_enabled=True,
                 organization_id="",
                 transport=_transport,
+                write_guard=_guard(org_id=""),
             )
             with pytest.raises(AppError) as exc_org:
                 SandboxDispatchService(db, bad_org_adapter).dispatch(
@@ -352,7 +371,7 @@ def test_sandbox_guard_blocks_disabled_or_invalid_org_and_rollback(tmp_path: Pat
                     expected_snapshot_digest=digest,
                     actor=actor,
                 )
-            assert exc_org.value.code == "invalid_zoho_organization_id"
+            assert exc_org.value.code == "invalid_zoho_sandbox_organization_id"
             assert calls == 0
             assert db.scalar(select(func.count(ExecutionAttempt.id))) == 0
     finally:

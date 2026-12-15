@@ -15,6 +15,8 @@ from app.integrations.zoho.sandbox_oauth import SandboxOAuthTokenManager
 def _sandbox_settings() -> Settings:
     return Settings(
         zoho_sandbox_enabled=True,
+        zoho_sandbox_write_enabled=True,
+        zoho_sandbox_allowed_actions="credit_note_review",
         zoho_sandbox_allowed_hosts="sandbox-accounts.example.test,sandbox-books.example.test",
         zoho_sandbox_accounts_url="https://sandbox-accounts.example.test",
         zoho_sandbox_books_api_base_url="https://sandbox-books.example.test/api/v3",
@@ -62,7 +64,7 @@ def test_rejects_production_unallowlisted_and_non_https_base_urls(
         transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
     )
     with pytest.raises(AppError) as exc:
-        http.request(method="GET", path="/creditnotes")
+        http.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert exc.value.code == expected_code
 
 
@@ -96,7 +98,7 @@ def test_rejects_disallowed_http_methods(bad_method: str) -> None:
         transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
     )
     with pytest.raises(AppError) as exc:
-        http.request(method=bad_method, path="/creditnotes")
+        http.request(method=bad_method, path="/creditnotes", action_type="credit_note_review")
     assert exc.value.code == "disallowed_sandbox_http_method"
 
 
@@ -113,7 +115,7 @@ def test_redirects_never_followed_and_marked_uncertain(redirect_code: int) -> No
     http = SandboxBooksHttpTransport(
         settings, _token_mgr(settings), transport=httpx.MockTransport(_handler)
     )
-    res = http.request(method="GET", path="/creditnotes")
+    res = http.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res.status == "UNCERTAIN"
     assert res.http_status == redirect_code
     assert calls == 1
@@ -137,7 +139,11 @@ def test_timeouts_and_connect_errors_return_uncertain_with_zero_retries(
     http = SandboxBooksHttpTransport(
         settings, _token_mgr(settings), transport=httpx.MockTransport(_handler)
     )
-    res = http.request(method="POST", path="/creditnotes", json_body={"a": 1})
+    res = http.request(
+        method="GET",
+        path="/creditnotes",
+        action_type="credit_note_review",
+    )
     assert res.status == "UNCERTAIN"
     assert res.http_status is None
     assert calls == 1
@@ -156,7 +162,11 @@ def test_5xx_returns_uncertain_with_zero_retries(http_5xx: int) -> None:
     http = SandboxBooksHttpTransport(
         settings, _token_mgr(settings), transport=httpx.MockTransport(_handler)
     )
-    res = http.request(method="POST", path="/creditnotes", json_body={"a": 1})
+    res = http.request(
+        method="GET",
+        path="/creditnotes",
+        action_type="credit_note_review",
+    )
     assert res.status == "UNCERTAIN"
     assert res.http_status == http_5xx
     assert calls == 1
@@ -171,7 +181,7 @@ def test_2xx_body_validation_and_valid_json_object_ok() -> None:
         _token_mgr(settings),
         transport=httpx.MockTransport(lambda _r: httpx.Response(200, text="not-json")),
     )
-    assert http_text.request(method="GET", path="/creditnotes").status == "UNCERTAIN"
+    assert http_text.request(method="GET", path="/creditnotes", action_type="credit_note_review").status == "UNCERTAIN"
 
     # Empty 201 -> UNCERTAIN
     http_empty = SandboxBooksHttpTransport(
@@ -179,7 +189,7 @@ def test_2xx_body_validation_and_valid_json_object_ok() -> None:
         _token_mgr(settings),
         transport=httpx.MockTransport(lambda _r: httpx.Response(201, content=b"")),
     )
-    assert http_empty.request(method="POST", path="/creditnotes").status == "UNCERTAIN"
+    assert http_empty.request(method="GET", path="/creditnotes", action_type="credit_note_review").status == "UNCERTAIN"
 
     # Non-object JSON 200 -> UNCERTAIN
     http_list = SandboxBooksHttpTransport(
@@ -187,7 +197,7 @@ def test_2xx_body_validation_and_valid_json_object_ok() -> None:
         _token_mgr(settings),
         transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=["not-dict"])),
     )
-    assert http_list.request(method="GET", path="/creditnotes").status == "UNCERTAIN"
+    assert http_list.request(method="GET", path="/creditnotes", action_type="credit_note_review").status == "UNCERTAIN"
 
     # Valid JSON object -> OK + verifies org_id, auth header, idempotency header
     def _ok_handler(request: httpx.Request) -> httpx.Response:
@@ -200,9 +210,9 @@ def test_2xx_body_validation_and_valid_json_object_ok() -> None:
         settings, _token_mgr(settings), transport=httpx.MockTransport(_ok_handler)
     )
     res = http_ok.request(
-        method="POST",
-        path="/creditnotes",
-        json_body={"customer_id": "1"},
+        method="GET",
+        path="/creditnotes/CN-SBX-1",
+        action_type="credit_note_review",
         idempotency_key="idem-123",
     )
     assert res.status == "OK"
@@ -231,7 +241,11 @@ def test_4xx_returns_rejected_and_redacts_secrets_and_tokens(
     http = SandboxBooksHttpTransport(
         settings, _token_mgr(settings), transport=httpx.MockTransport(_err_handler)
     )
-    res = http.request(method="POST", path="/creditnotes", json_body={"a": 1})
+    res = http.request(
+        method="GET",
+        path="/creditnotes",
+        action_type="credit_note_review",
+    )
     assert res.status == "REJECTED"
     assert res.http_status == http_4xx
     for forbidden in (
@@ -260,7 +274,7 @@ def test_malicious_4xx_non_json_and_nested_2xx_payload_sanitization(
             )
         ),
     )
-    res_html = http_html.request(method="POST", path="/creditnotes")
+    res_html = http_html.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res_html.status == "REJECTED"
     assert "RAW_SECRET_LEAK" not in res_html.sanitized_message
     assert "sbx-access-token-never-leak" not in res_html.sanitized_message
@@ -277,7 +291,7 @@ def test_malicious_4xx_non_json_and_nested_2xx_payload_sanitization(
             )
         ),
     )
-    res_json_err = http_json_err.request(method="POST", path="/creditnotes")
+    res_json_err = http_json_err.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res_json_err.status == "REJECTED"
     assert "xyz123" not in res_json_err.sanitized_message
     assert "abc999" not in res_json_err.sanitized_message
@@ -303,7 +317,7 @@ def test_malicious_4xx_non_json_and_nested_2xx_payload_sanitization(
             )
         ),
     )
-    res_ok = http_ok.request(method="GET", path="/creditnotes")
+    res_ok = http_ok.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res_ok.status == "OK"
     assert res_ok.payload is not None
     assert res_ok.payload["creditnote"] == {"creditnote_id": "CN-SBX-55", "status": "draft"}
@@ -332,16 +346,16 @@ def test_invalid_inputs_zero_outbound_calls_org_override_blocked_and_timeouts() 
         bad_url_settings, _token_mgr(bad_url_settings), transport=httpx.MockTransport(_handler)
     )
     with pytest.raises(AppError):
-        http_bad_url.request(method="GET", path="/creditnotes")
+        http_bad_url.request(method="GET", path="/creditnotes", action_type="credit_note_review")
 
     good_settings = _sandbox_settings()
     http_good = SandboxBooksHttpTransport(
         good_settings, _token_mgr(good_settings), transport=httpx.MockTransport(_handler)
     )
     with pytest.raises(AppError):
-        http_good.request(method="GET", path="/../evil")
+        http_good.request(method="GET", path="/../evil", action_type="credit_note_review")
     with pytest.raises(AppError):
-        http_good.request(method="DELETE", path="/creditnotes")
+        http_good.request(method="DELETE", path="/creditnotes", action_type="credit_note_review")
 
     bad_org_settings = _sandbox_settings()
     bad_org_settings.zoho_sandbox_organization_id = "bad org!"
@@ -349,7 +363,7 @@ def test_invalid_inputs_zero_outbound_calls_org_override_blocked_and_timeouts() 
         bad_org_settings, _token_mgr(good_settings), transport=httpx.MockTransport(_handler)
     )
     with pytest.raises(AppError):
-        http_bad_org.request(method="GET", path="/creditnotes")
+        http_bad_org.request(method="GET", path="/creditnotes", action_type="credit_note_review")
 
     assert calls == 0
 
@@ -357,6 +371,7 @@ def test_invalid_inputs_zero_outbound_calls_org_override_blocked_and_timeouts() 
     res = http_good.request(
         method="GET",
         path="/creditnotes",
+        action_type="credit_note_review",
         params={"organization_id": "ATTACKER_ORG", "page": "2"},
     )
     assert res.status == "OK"
@@ -407,7 +422,7 @@ def test_authorization_variants_and_secret_assignments_redacted_everywhere(
             )
         ),
     )
-    res_ok = http_ok.request(method="GET", path="/creditnotes")
+    res_ok = http_ok.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res_ok.status == "OK"
     assert res_ok.payload is not None
     assert res_ok.payload["code"] == 0
@@ -425,7 +440,52 @@ def test_authorization_variants_and_secret_assignments_redacted_everywhere(
             lambda _r: httpx.Response(422, json={"message": f"Failed: {header_or_assignment}"})
         ),
     )
-    res_err = http_err.request(method="POST", path="/creditnotes")
+    res_err = http_err.request(method="GET", path="/creditnotes", action_type="credit_note_review")
     assert res_err.status == "REJECTED"
     assert secret_val not in res_err.sanitized_message
     assert secret_val not in caplog.text
+
+
+def test_normalized_sensitive_keys_redacted_while_business_fields_preserved() -> None:
+    settings = _sandbox_settings()
+    http_ok = SandboxBooksHttpTransport(
+        settings,
+        _token_mgr(settings),
+        transport=httpx.MockTransport(
+            lambda _r: httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "status": "draft",
+                    "creditnote_id": "CN-SBX-88",
+                    "customer_id": "CUST-99",
+                    "invoice_number": "INV-1001",
+                    "accessToken": "raw-camel-access",
+                    "refreshToken": "raw-camel-refresh",
+                    "clientSecret": "raw-camel-secret",
+                    "access-token": "raw-kebab-access",
+                    "authorizationHeader": "raw-auth-header",
+                    "apiKey": "raw-api-key",
+                    "X-Auth-Token": "raw-x-auth",
+                },
+            )
+        ),
+    )
+    res = http_ok.request(method="GET", path="/creditnotes", action_type="credit_note_review")
+    assert res.status == "OK"
+    assert res.payload is not None
+    assert res.payload["code"] == 0
+    assert res.payload["status"] == "draft"
+    assert res.payload["creditnote_id"] == "CN-SBX-88"
+    assert res.payload["customer_id"] == "CUST-99"
+    assert res.payload["invoice_number"] == "INV-1001"
+    for k in (
+        "accessToken",
+        "refreshToken",
+        "clientSecret",
+        "access-token",
+        "authorizationHeader",
+        "apiKey",
+        "X-Auth-Token",
+    ):
+        assert res.payload[k] == "[REDACTED]"

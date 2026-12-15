@@ -220,7 +220,7 @@ class ExecutionReconciliationService:
             )
         )
         if existing_rec is None:
-            org_id = get_settings().zoho_books_org_id.strip() or "MANUAL_RECOVERY"
+            org_id = get_settings().zoho_sandbox_organization_id.strip() or "MANUAL_RECOVERY"
             rec = ExecutionRecoveryRecord(
                 recovery_id=f"REC-{uuid4().hex[:10].upper()}",
                 attempt_pk=attempt.id,

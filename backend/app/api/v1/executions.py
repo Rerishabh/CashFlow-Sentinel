@@ -13,6 +13,7 @@ from app.core.rbac import (
 )
 from app.database.session import get_db
 from app.integrations.zoho.sandbox_adapter import ZohoSandboxExecutionAdapter
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.models.execution import ExecutionAttempt
 from app.models.user import User
 from app.schemas.common import PaginatedResponse
@@ -30,12 +31,13 @@ router = APIRouter(prefix="/executions", tags=["Sandbox Executions"])
 
 
 def get_sandbox_execution_adapter() -> ZohoSandboxExecutionAdapter:
-    """Construct the sandbox adapter from settings (injectable override in tests)."""
+    """Construct the sandbox adapter strictly from sandbox settings (no production fallback)."""
     settings = get_settings()
     return ZohoSandboxExecutionAdapter(
         sandbox_enabled=settings.zoho_sandbox_enabled,
-        organization_id=settings.zoho_books_org_id,
+        organization_id=settings.zoho_sandbox_organization_id,
         transport=None,
+        write_guard=SandboxWriteGovernanceGuard(settings),
     )
 
 
@@ -188,22 +190,3 @@ def reconcile_execution_attempt(
         .options(selectinload(ExecutionAttempt.recovery_records))
     )
     return ExecutionAttemptRead.model_validate(loaded or attempt)
-
-
-@router.post(
-    "/recovery/import",
-    response_model=ExecutionRecoveryImportResponse,
-    summary="Import out-of-band JSONL fallback recovery records after DB restoration",
-)
-def import_recovery_fallback_records(
-    actor: User = Depends(require_permission(PERM_RECONCILE_EXECUTION_INTENTS)),
-    db: Session = Depends(get_db),
-) -> ExecutionRecoveryImportResponse:
-    summary = ExecutionReconciliationService(db).import_fallback_records(actor=actor)
-    return ExecutionRecoveryImportResponse(
-        imported_count=summary.imported_count,
-        skipped_count=summary.skipped_count,
-        transitioned_to_uncertain_count=summary.transitioned_to_uncertain_count,
-        recovery_ids=summary.recovery_ids,
-        attempt_ids=summary.attempt_ids,
-    )

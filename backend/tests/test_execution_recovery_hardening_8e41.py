@@ -11,11 +11,13 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.v1.executions import get_sandbox_execution_adapter
+from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import hash_password
 from app.database.init_db import init_db
 from app.database.session import create_db_engine, get_db
 from app.integrations.zoho.sandbox_adapter import ZohoSandboxExecutionAdapter
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.main import create_app
 from app.models.execution import ExecutionAttempt, ExecutionRecoveryRecord
 from app.models.financial import Customer, Invoice, Payment
@@ -35,6 +37,17 @@ from app.services.governance.validation_service import CatalystValidationService
 from app.services.intelligence.engine import FinancialIntelligenceEngine
 from app.services.investigation.decision_engine import DecisionEngine
 from app.services.investigation.investigation_engine import InvestigationEngine
+
+
+def _guard() -> SandboxWriteGovernanceGuard:
+    return SandboxWriteGovernanceGuard(
+        Settings(
+            zoho_sandbox_enabled=True,
+            zoho_sandbox_write_enabled=True,
+            zoho_sandbox_allowed_actions="refund_review",
+            zoho_sandbox_organization_id="60000000123",
+        )
+    )
 
 
 def _mp_append_worker(args: tuple[str, int]) -> None:
@@ -159,6 +172,7 @@ def test_dual_db_and_fallback_failure_sanitizes_and_blocks_retry(tmp_path: Path)
             "status": "succeeded",
             "external_reference_id": "ZOHO-DUAL-FAIL-1",
         },
+        write_guard=_guard(),
     )
 
     def _fail_both(_mapper, _conn, target):
@@ -237,6 +251,7 @@ def test_reconcile_rejects_non_uncertain_requires_ext_ref_and_rolls_back_on_audi
                 sandbox_enabled=True,
                 organization_id="60000000123",
                 transport=_transport,
+                write_guard=_guard(),
             )
         )
 

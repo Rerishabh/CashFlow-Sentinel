@@ -9,11 +9,13 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.v1.executions import get_sandbox_execution_adapter
+from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.security import hash_password
 from app.database.init_db import init_db
 from app.database.session import create_db_engine, get_db
 from app.integrations.zoho.sandbox_adapter import ZohoSandboxExecutionAdapter
+from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
 from app.main import create_app
 from app.models.execution import ExecutionAttempt, ExecutionRecoveryRecord
 from app.models.financial import Customer, Invoice, Payment
@@ -30,6 +32,17 @@ from app.services.governance.validation_service import CatalystValidationService
 from app.services.intelligence.engine import FinancialIntelligenceEngine
 from app.services.investigation.decision_engine import DecisionEngine
 from app.services.investigation.investigation_engine import InvestigationEngine
+
+
+def _guard() -> SandboxWriteGovernanceGuard:
+    return SandboxWriteGovernanceGuard(
+        Settings(
+            zoho_sandbox_enabled=True,
+            zoho_sandbox_write_enabled=True,
+            zoho_sandbox_allowed_actions="refund_review",
+            zoho_sandbox_organization_id="60000000123",
+        )
+    )
 
 
 def _setup_ready_intent_8e4(tmp_path: Path, name: str):
@@ -140,6 +153,7 @@ def test_durable_recovery_survives_restart_and_db_outage_writes_fallback(
         sandbox_enabled=True,
         organization_id="60000000123",
         transport=_ok_transport,
+        write_guard=_guard(),
     )
 
     def _fail_succeeded_audit(_mapper, _conn, target):
@@ -266,6 +280,7 @@ def test_executions_api_rbac_and_uncertain_reconciliation_workflows(
                 sandbox_enabled=True,
                 organization_id="60000000123",
                 transport=_transport,
+                write_guard=_guard(),
             )
         )
 
@@ -396,6 +411,7 @@ def test_reconcile_uncertain_to_succeeded_permanently_blocks_dispatch(
                 sandbox_enabled=True,
                 organization_id="60000000123",
                 transport=lambda _p: {"http_status": 503, "status": "uncertain"},
+                write_guard=_guard(),
             )
         )
 
