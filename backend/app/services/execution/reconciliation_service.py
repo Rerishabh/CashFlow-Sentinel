@@ -1,6 +1,8 @@
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import status
@@ -11,8 +13,10 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.integrations.zoho.sandbox_adapter import _sanitize_error_text
 from app.models.base import utc_now
-from app.models.execution import ExecutionAttempt, ExecutionRecoveryRecord
+from app.models.execution import ExecutionAttempt, ExecutionIntent, ExecutionRecoveryRecord
+from app.models.financial import Customer, Invoice
 from app.models.governance import AuditEvent
+from app.models.investigation import Investigation
 from app.models.user import User
 from app.services.execution.dispatch_service import cross_process_fallback_lock
 from app.services.execution.ledger_service import ExecutionLedgerService
@@ -136,6 +140,157 @@ class ExecutionReconciliationService:
         self.db.commit()
         self.db.refresh(attempt)
         return attempt
+
+    def reconcile_uncertain_from_sandbox(
+        self,
+        *,
+        attempt_id: str,
+        http_transport: Any,
+        actor: User | None,
+    ) -> ExecutionAttempt:
+        """Query read-only GET /creditnotes to resolve an UNCERTAIN attempt only on exact 1-to-1 match."""
+        attempt = self.db.scalar(
+            select(ExecutionAttempt).where(ExecutionAttempt.attempt_id == attempt_id)
+        )
+        if attempt is None:
+            raise AppError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="not_found",
+                message=f"ExecutionAttempt '{attempt_id}' was not found.",
+            )
+        if attempt.status != "UNCERTAIN":
+            raise AppError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="invalid_execution_transition",
+                message=f"Attempt '{attempt_id}' status is '{attempt.status}', expected 'UNCERTAIN'.",
+            )
+
+        intent = self.db.get(ExecutionIntent, attempt.intent_pk)
+        if intent is None:
+            return attempt
+        investigation = self.db.get(Investigation, intent.investigation_pk)
+        if investigation is None or not investigation.invoice_references:
+            return attempt
+        invoice = self.db.scalar(
+            select(Invoice).where(Invoice.invoice_number == investigation.invoice_references[0])
+        )
+        if invoice is None:
+            return attempt
+        customer = self.db.get(Customer, invoice.customer_id)
+        if customer is None:
+            return attempt
+
+        from app.integrations.zoho.sandbox_credit_note import (
+            paise_to_inr_decimal,
+            resolve_sandbox_customer_id,
+        )
+
+        if attempt.currency != "INR" or attempt.amount_paise is None or attempt.amount_paise <= 0:
+            return attempt
+        expected_inr_total = paise_to_inr_decimal(attempt.amount_paise)
+
+        settings = get_settings()
+        expected_customer_id = resolve_sandbox_customer_id(
+            self.db,
+            organization_id=settings.zoho_sandbox_organization_id,
+            customer_code=customer.customer_code,
+        )
+
+        per_page = 200
+        max_pages = 50
+        page = 1
+        candidate_count = 0
+        matches: list[dict[str, Any]] = []
+
+        while page <= max_pages:
+            resp = http_transport.request(
+                method="GET",
+                path="/creditnotes",
+                action_type="credit_note_review",
+                params={
+                    "reference_number": attempt.intent_id,
+                    "page": page,
+                    "per_page": per_page,
+                },
+            )
+            if resp.status != "OK" or not isinstance(resp.payload, dict):
+                return attempt
+
+            raw_list = resp.payload.get("creditnotes")
+            if not isinstance(raw_list, list):
+                return attempt
+
+            for item in raw_list:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("reference_number") or "").strip() != attempt.intent_id:
+                    continue
+                if str(item.get("customer_id") or "").strip() != expected_customer_id:
+                    continue
+                candidate_count += 1
+                if str(item.get("status") or "").strip().lower() != "draft":
+                    continue
+                if not str(item.get("creditnote_id") or "").strip():
+                    continue
+                if str(item.get("currency_code") or "").strip().upper() != "INR":
+                    continue
+
+                raw_total = item.get("total")
+                if raw_total is None or isinstance(raw_total, bool):
+                    continue
+                try:
+                    dec_total = Decimal(str(raw_total).strip())
+                    if not dec_total.is_finite():
+                        continue
+                    quantized_total = dec_total.quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                except (InvalidOperation, ValueError):
+                    continue
+
+                if quantized_total != expected_inr_total:
+                    continue
+                matches.append(item)
+
+            page_context = resp.payload.get("page_context")
+            if page_context is None:
+                if page > 1 or len(raw_list) >= per_page:
+                    return attempt
+                break
+
+            if not isinstance(page_context, dict):
+                return attempt
+            has_more = page_context.get("has_more_page")
+            if not isinstance(has_more, bool):
+                return attempt
+            resp_page = page_context.get("page")
+            if (
+                not isinstance(resp_page, int)
+                or isinstance(resp_page, bool)
+                or resp_page != page
+            ):
+                return attempt
+
+            if not has_more:
+                break
+            page += 1
+        else:
+            # Exceeded safe upper page bound without reaching has_more_page=False
+            return attempt
+
+        if candidate_count != 1 or len(matches) != 1:
+            return attempt
+
+        cn_id = str(matches[0]["creditnote_id"]).strip()
+        return self.reconcile_attempt(
+            attempt_id=attempt.attempt_id,
+            target_status="RECONCILED_SUCCEEDED",
+            reconciliation_notes=(
+                f"Exact 1-to-1 match found via read-only GET /creditnotes ({cn_id})."
+            ),
+            external_reference_id=cn_id,
+            actor=actor,
+        )
 
     def mark_attempt_uncertain(
         self,

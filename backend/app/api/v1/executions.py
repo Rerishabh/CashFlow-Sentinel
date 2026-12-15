@@ -14,6 +14,8 @@ from app.core.rbac import (
 from app.database.session import get_db
 from app.integrations.zoho.sandbox_adapter import ZohoSandboxExecutionAdapter
 from app.integrations.zoho.sandbox_governance import SandboxWriteGovernanceGuard
+from app.integrations.zoho.sandbox_http import SandboxBooksHttpTransport
+from app.integrations.zoho.sandbox_oauth import SandboxOAuthTokenManager
 from app.models.execution import ExecutionAttempt
 from app.models.user import User
 from app.schemas.common import PaginatedResponse
@@ -33,11 +35,15 @@ router = APIRouter(prefix="/executions", tags=["Sandbox Executions"])
 def get_sandbox_execution_adapter() -> ZohoSandboxExecutionAdapter:
     """Construct the sandbox adapter strictly from sandbox settings (no production fallback)."""
     settings = get_settings()
+    token_mgr = SandboxOAuthTokenManager(settings)
+    http_transport = SandboxBooksHttpTransport(settings, token_mgr)
     return ZohoSandboxExecutionAdapter(
         sandbox_enabled=settings.zoho_sandbox_enabled,
         organization_id=settings.zoho_sandbox_organization_id,
         transport=None,
         write_guard=SandboxWriteGovernanceGuard(settings),
+        http_transport=http_transport,
+        settings=settings,
     )
 
 
@@ -182,6 +188,36 @@ def reconcile_execution_attempt(
         target_status=payload.target_status,
         reconciliation_notes=payload.reconciliation_notes,
         external_reference_id=payload.external_reference_id,
+        actor=actor,
+    )
+    loaded = db.scalar(
+        select(ExecutionAttempt)
+        .where(ExecutionAttempt.attempt_id == attempt.attempt_id)
+        .options(selectinload(ExecutionAttempt.recovery_records))
+    )
+    return ExecutionAttemptRead.model_validate(loaded or attempt)
+
+
+@router.post(
+    "/{attempt_id}/reconcile-sandbox",
+    response_model=ExecutionAttemptRead,
+    summary="Reconcile an UNCERTAIN execution attempt via read-only sandbox GET /creditnotes",
+)
+def reconcile_execution_attempt_from_sandbox(
+    attempt_id: str,
+    actor: User = Depends(require_permission(PERM_RECONCILE_EXECUTION_INTENTS)),
+    db: Session = Depends(get_db),
+    adapter: ZohoSandboxExecutionAdapter = Depends(get_sandbox_execution_adapter),
+) -> ExecutionAttemptRead:
+    if adapter.http_transport is None:
+        raise AppError(
+            "Sandbox HTTP transport is not configured for reconciliation.",
+            status_code=409,
+            code="sandbox_transport_missing",
+        )
+    attempt = ExecutionReconciliationService(db).reconcile_uncertain_from_sandbox(
+        attempt_id=attempt_id,
+        http_transport=adapter.http_transport,
         actor=actor,
     )
     loaded = db.scalar(

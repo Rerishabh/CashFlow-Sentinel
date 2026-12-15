@@ -21,6 +21,7 @@ class SandboxActionBinding:
     allowed_methods: frozenset[str]
     allowed_path_patterns: tuple[re.Pattern[str], ...]
     execution_enabled: bool = True
+    requires_write_enabled: bool = True
 
 
 SANDBOX_ACTION_BINDINGS: dict[str, SandboxActionBinding] = {
@@ -28,11 +29,13 @@ SANDBOX_ACTION_BINDINGS: dict[str, SandboxActionBinding] = {
         allowed_methods=frozenset({"GET"}),
         allowed_path_patterns=(_CREDIT_NOTE_LIST_PATH_RE, _CREDIT_NOTE_DETAIL_PATH_RE),
         execution_enabled=True,
+        requires_write_enabled=False,
     ),
     "create_draft_credit_note": SandboxActionBinding(
         allowed_methods=frozenset({"POST"}),
         allowed_path_patterns=(_CREDIT_NOTE_LIST_PATH_RE,),
-        execution_enabled=False,
+        execution_enabled=True,
+        requires_write_enabled=True,
     ),
 }
 
@@ -97,7 +100,10 @@ def enforce_sandbox_write_gate(
             message="Sandbox execution is disabled; OAuth and transport calls are blocked.",
         )
 
-    if not settings.zoho_sandbox_write_enabled:
+    normalized_action = (action_type or "").strip().lower()
+    binding = SANDBOX_ACTION_BINDINGS.get(normalized_action)
+    requires_write = True if binding is None else binding.requires_write_enabled
+    if requires_write and not settings.zoho_sandbox_write_enabled:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="sandbox_write_disabled",
@@ -113,8 +119,6 @@ def enforce_sandbox_write_gate(
         )
 
     allowed_actions = parse_allowed_sandbox_actions(settings.zoho_sandbox_allowed_actions)
-    normalized_action = (action_type or "").strip().lower()
-    binding = SANDBOX_ACTION_BINDINGS.get(normalized_action)
     if binding is not None and not binding.execution_enabled:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,

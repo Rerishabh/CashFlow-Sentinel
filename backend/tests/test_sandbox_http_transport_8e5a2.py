@@ -275,7 +275,7 @@ def test_malicious_4xx_non_json_and_nested_2xx_payload_sanitization(
         ),
     )
     res_html = http_html.request(method="GET", path="/creditnotes", action_type="credit_note_review")
-    assert res_html.status == "REJECTED"
+    assert res_html.status == "UNCERTAIN"
     assert "RAW_SECRET_LEAK" not in res_html.sanitized_message
     assert "sbx-access-token-never-leak" not in res_html.sanitized_message
     assert "RAW_SECRET_LEAK" not in caplog.text

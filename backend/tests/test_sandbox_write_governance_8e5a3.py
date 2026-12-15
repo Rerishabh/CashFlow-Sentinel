@@ -158,7 +158,7 @@ def test_parse_allowed_sandbox_actions_rejects_wildcards_and_malformed(
         ({"zoho_sandbox_enabled": False}, "create_draft_credit_note", True, "sandbox_execution_disabled"),
         ({}, "create_draft_credit_note", False, "sandbox_execution_disabled"),
         ({"zoho_sandbox_write_enabled": False}, "create_draft_credit_note", True, "sandbox_write_disabled"),
-        ({"zoho_sandbox_allowed_actions": ""}, "create_draft_credit_note", True, "sandbox_action_not_implemented"),
+        ({"zoho_sandbox_allowed_actions": ""}, "create_draft_credit_note", True, "sandbox_action_not_allowed"),
         ({"zoho_sandbox_allowed_actions": ""}, "credit_note_review", True, "sandbox_action_not_allowed"),
         ({"zoho_sandbox_allowed_actions": "*"}, "create_draft_credit_note", True, "invalid_sandbox_allowed_actions"),
         ({"zoho_sandbox_allowed_actions": "create_draft_credit_note"}, "create_draft", True, "sandbox_action_not_allowed"),
@@ -423,23 +423,21 @@ def test_action_to_method_to_path_binding_enforced_before_oauth() -> None:
         )
     assert exc_post.value.code == "sandbox_method_not_allowed_for_action"
 
-    # 2. POST /creditnotes with create_draft_credit_note -> 409 sandbox_action_not_implemented
-    #    both when present in AND when absent from ZOHO_SANDBOX_ALLOWED_ACTIONS
-    for allowed in ("credit_note_review,create_draft_credit_note", "credit_note_review"):
-        s_cdcn = _base_settings(zoho_sandbox_allowed_actions=allowed)
-        http_cdcn = SandboxBooksHttpTransport(
-            s_cdcn,
-            SandboxOAuthTokenManager(s_cdcn, transport=httpx.MockTransport(_oauth)),
-            transport=httpx.MockTransport(_http),
+    # 2. POST /creditnotes with create_draft_credit_note when absent from ZOHO_SANDBOX_ALLOWED_ACTIONS -> 403
+    s_cdcn = _base_settings(zoho_sandbox_allowed_actions="credit_note_review")
+    http_cdcn = SandboxBooksHttpTransport(
+        s_cdcn,
+        SandboxOAuthTokenManager(s_cdcn, transport=httpx.MockTransport(_oauth)),
+        transport=httpx.MockTransport(_http),
+    )
+    with pytest.raises(AppError) as exc_cdcn:
+        http_cdcn.request(
+            method="POST",
+            path="/creditnotes",
+            action_type="create_draft_credit_note",
+            json_body={"a": 1},
         )
-        with pytest.raises(AppError) as exc_cdcn:
-            http_cdcn.request(
-                method="POST",
-                path="/creditnotes",
-                action_type="create_draft_credit_note",
-                json_body={"a": 1},
-            )
-        assert exc_cdcn.value.code == "sandbox_action_not_implemented"
+    assert exc_cdcn.value.code == "sandbox_action_not_allowed"
 
     # 3. Unrelated or extra-segment paths with credit_note_review -> 403 sandbox_path_not_allowed_for_action
     for bad_path in ("/bills", "/invoices", "/creditnotes/123/void", "/creditnotes/"):

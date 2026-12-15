@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from decimal import Decimal
+import json
 import re
 from typing import Any
 from urllib.parse import unquote
@@ -104,6 +106,28 @@ def validate_sandbox_relative_path(raw_path: str) -> str:
             )
 
     return raw_path
+
+
+def _serialize_decimal_json_fragment(obj: Any) -> str:
+    """Serialize JSON preserving Decimal as an unquoted JSON number without binary float."""
+    if isinstance(obj, Decimal):
+        if not obj.is_finite():
+            raise ValueError("Non-finite Decimal cannot be serialized to JSON.")
+        return format(obj, "f")
+    if isinstance(obj, dict):
+        items = [
+            f"{json.dumps(str(k))}:{_serialize_decimal_json_fragment(v)}"
+            for k, v in obj.items()
+        ]
+        return "{" + ",".join(items) + "}"
+    if isinstance(obj, (list, tuple)):
+        return "[" + ",".join(_serialize_decimal_json_fragment(v) for v in obj) + "]"
+    return json.dumps(obj)
+
+
+def serialize_decimal_json_bytes(payload: dict[str, Any]) -> bytes:
+    """Serialize payload dict to UTF-8 JSON bytes preserving Decimal precision."""
+    return _serialize_decimal_json_fragment(payload).encode("utf-8")
 
 
 @dataclass(frozen=True)
@@ -253,6 +277,11 @@ class SandboxBooksHttpTransport:
         )
 
         try:
+            body_bytes = (
+                serialize_decimal_json_bytes(json_body) if json_body is not None else None
+            )
+            if body_bytes is not None:
+                headers["Content-Type"] = "application/json"
             with httpx.Client(
                 transport=self._transport,
                 follow_redirects=False,
@@ -263,7 +292,7 @@ class SandboxBooksHttpTransport:
                     url=target_url,
                     params=merged_params,
                     headers=headers,
-                    json=json_body,
+                    content=body_bytes,
                 )
         except httpx.HTTPError as exc:
             logger.warning(
@@ -315,8 +344,8 @@ class SandboxBooksHttpTransport:
                     sanitized_message="Sandbox Books endpoint returned an empty 2xx body; outcome is UNCERTAIN.",
                 )
             try:
-                parsed = response.json()
-            except ValueError:
+                parsed = json.loads(response.content.decode("utf-8"), parse_float=Decimal)
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 return SandboxTransportResponse(
                     status="UNCERTAIN",
                     http_status=code,
@@ -338,16 +367,51 @@ class SandboxBooksHttpTransport:
             )
 
         if 400 <= code < 500:
-            raw_err = ""
+            if code in {408, 429}:
+                return SandboxTransportResponse(
+                    status="UNCERTAIN",
+                    http_status=code,
+                    payload=None,
+                    sanitized_message=(
+                        f"Sandbox Books endpoint returned HTTP {code}; outcome is UNCERTAIN."
+                    ),
+                )
+
             try:
-                err_json = response.json()
-                if isinstance(err_json, dict):
-                    raw_msg = err_json.get("message") or err_json.get("error")
-                    if isinstance(raw_msg, str):
-                        raw_err = raw_msg
-            except ValueError:
-                # Never echo arbitrary non-JSON raw response bodies
-                raw_err = ""
+                err_json = json.loads(response.content.decode("utf-8"), parse_float=Decimal)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return SandboxTransportResponse(
+                    status="UNCERTAIN",
+                    http_status=code,
+                    payload=None,
+                    sanitized_message=(
+                        f"Sandbox Books endpoint returned non-JSON HTTP {code}; outcome is UNCERTAIN."
+                    ),
+                )
+
+            if not isinstance(err_json, dict):
+                return SandboxTransportResponse(
+                    status="UNCERTAIN",
+                    http_status=code,
+                    payload=None,
+                    sanitized_message=(
+                        f"Sandbox Books endpoint returned non-object HTTP {code}; outcome is UNCERTAIN."
+                    ),
+                )
+
+            raw_msg = err_json.get("message") or err_json.get("error")
+            raw_err = raw_msg if isinstance(raw_msg, str) else ""
+            lowered_err = raw_err.lower()
+            if "already exists" in lowered_err or "duplicate" in lowered_err:
+                return SandboxTransportResponse(
+                    status="UNCERTAIN",
+                    http_status=code,
+                    payload=None,
+                    sanitized_message=self._scrub_secrets(
+                        raw_err, access_token=access_token
+                    ),
+                )
+
             cleaned_err = self._scrub_secrets(
                 raw_err or f"Sandbox Books request rejected with HTTP {code}.",
                 access_token=access_token,

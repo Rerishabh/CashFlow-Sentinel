@@ -182,7 +182,7 @@ class SandboxDispatchService:
             outcome_notes="Dispatching authorized attempt to Zoho sandbox adapter.",
         )
 
-        result = self.adapter.execute(attempt)
+        result = self.adapter.execute(attempt, db=self.db)
 
         if result.outcome == "SUCCEEDED":
             try:
