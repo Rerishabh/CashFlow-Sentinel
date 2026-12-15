@@ -37,6 +37,17 @@ class Settings(BaseSettings):
     # Stage 8A: Zoho OAuth & Regional Config (disabled by default)
     zoho_integration_enabled: bool = False
     zoho_sandbox_enabled: bool = False
+    zoho_sandbox_write_enabled: bool = False
+    zoho_sandbox_allowed_actions: str = ""
+    zoho_sandbox_allowed_hosts: str = ""
+    zoho_sandbox_accounts_url: str = ""
+    zoho_sandbox_books_api_base_url: str = ""
+    zoho_sandbox_client_id: str = ""
+    zoho_sandbox_client_secret: str = ""
+    zoho_sandbox_refresh_token: str = ""
+    zoho_sandbox_organization_id: str = ""
+    zoho_sandbox_connect_timeout_seconds: float = 5.0
+    zoho_sandbox_read_timeout_seconds: float = 15.0
     execution_recovery_fallback_path: str = "execution_recovery_fallback.jsonl"
     zoho_region: str = ""
     zoho_accounts_url: str = ""
