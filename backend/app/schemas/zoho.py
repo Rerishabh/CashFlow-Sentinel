@@ -86,3 +86,18 @@ class ZohoSyncRunResponse(BaseModel):
     mappings_created: int = 0
     mappings_updated: int = 0
     mappings_unchanged: int = 0
+
+
+class ZohoSandboxCustomerSyncResponse(BaseModel):
+    organization_id: str
+    checkpoint: ZohoSyncCheckpointRead
+    fetch_status: str
+    pages_fetched: int
+    records_fetched: int
+    mappings_created: int
+    mappings_updated: int
+    mappings_unchanged: int
+    deletions_inferred: int
+    unmatched_count: int
+    error_message: str | None = None
+    warnings: list[str] = Field(default_factory=list)

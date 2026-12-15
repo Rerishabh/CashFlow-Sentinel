@@ -12,6 +12,7 @@ _ORG_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
 
 _CREDIT_NOTE_LIST_PATH_RE = re.compile(r"^/creditnotes$")
 _CREDIT_NOTE_DETAIL_PATH_RE = re.compile(r"^/creditnotes/[A-Za-z0-9_-]{1,64}$")
+_CONTACTS_LIST_PATH_RE = re.compile(r"^/contacts$")
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,12 @@ SANDBOX_ACTION_BINDINGS: dict[str, SandboxActionBinding] = {
         allowed_path_patterns=(_CREDIT_NOTE_LIST_PATH_RE,),
         execution_enabled=True,
         requires_write_enabled=True,
+    ),
+    "sandbox_customer_sync": SandboxActionBinding(
+        allowed_methods=frozenset({"GET"}),
+        allowed_path_patterns=(_CONTACTS_LIST_PATH_RE,),
+        execution_enabled=True,
+        requires_write_enabled=False,
     ),
 }
 

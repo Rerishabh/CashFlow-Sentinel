@@ -5,10 +5,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth_deps import require_permission
+from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.core.rbac import PERM_READ_ZOHO_BOOKS, PERM_SYNC_ZOHO_BOOKS_READONLY
 from app.database.session import get_db
 from app.integrations.zoho.reconciliation import ZohoBooksReconciliationService
+from app.integrations.zoho.sandbox_customer_sync import SandboxCustomerSyncService
+from app.integrations.zoho.sandbox_http import SandboxBooksHttpTransport
+from app.integrations.zoho.sandbox_oauth import SandboxOAuthTokenManager
 from app.integrations.zoho.sync_service import ZohoBooksSyncService
 from app.models.user import User
 from app.models.zoho import ZohoReconciliationSnapshot, ZohoSyncCheckpoint
@@ -17,6 +21,7 @@ from app.schemas.zoho import (
     ZohoBooksRecordPreview,
     ZohoDiscrepancyRead,
     ZohoReconciliationSummaryRead,
+    ZohoSandboxCustomerSyncResponse,
     ZohoSyncCheckpointRead,
     ZohoSyncRunRequest,
     ZohoSyncRunResponse,
@@ -329,4 +334,46 @@ def run_incremental_sync(
         mappings_created=outcome.mappings_created,
         mappings_updated=outcome.mappings_updated,
         mappings_unchanged=outcome.mappings_unchanged,
+    )
+
+
+def get_sandbox_customer_sync_deps() -> tuple[Settings, SandboxBooksHttpTransport]:
+    """Construct sandbox customer sync dependencies strictly from sandbox settings."""
+    settings = get_settings()
+    token_mgr = SandboxOAuthTokenManager(settings)
+    http_transport = SandboxBooksHttpTransport(settings, token_mgr)
+    return settings, http_transport
+
+
+@router.post(
+    "/sandbox/customers/sync",
+    response_model=ZohoSandboxCustomerSyncResponse,
+    summary="Run read-only sandbox customer mapping sync (GET /contacts)",
+)
+def run_sandbox_customer_sync(
+    actor: User = Depends(require_permission(PERM_SYNC_ZOHO_BOOKS_READONLY)),
+    db: Session = Depends(get_db),
+    deps: tuple[Settings, SandboxBooksHttpTransport] = Depends(
+        get_sandbox_customer_sync_deps
+    ),
+) -> ZohoSandboxCustomerSyncResponse:
+    settings, http_transport = deps
+    outcome = SandboxCustomerSyncService(
+        db,
+        settings=settings,
+        http_transport=http_transport,
+    ).sync_customers(actor=actor)
+    return ZohoSandboxCustomerSyncResponse(
+        organization_id=outcome.organization_id,
+        checkpoint=ZohoSyncCheckpointRead.model_validate(outcome.checkpoint),
+        fetch_status=outcome.fetch_status,
+        pages_fetched=outcome.pages_fetched,
+        records_fetched=outcome.records_fetched,
+        mappings_created=outcome.mappings_created,
+        mappings_updated=outcome.mappings_updated,
+        mappings_unchanged=outcome.mappings_unchanged,
+        deletions_inferred=outcome.deletions_inferred,
+        unmatched_count=outcome.unmatched_count,
+        error_message=outcome.error_message,
+        warnings=outcome.warnings,
     )
